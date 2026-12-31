@@ -9,7 +9,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import type { createScreenshotCapture } from './command-screenshot-capture'
+import type { CaptureStage, createScreenshotCapture } from './command-screenshot-capture'
 // Types only: window-below imports Electron, and this module stays pure.
 import type { EnumeratedWindow, EnumerationFailure } from './window-below'
 
@@ -24,7 +24,8 @@ export type QuickEntryWindowList = { ok: false; reason: string } | { ok: true; w
 
 export type QuickEntryWindowCaptureResult =
   | { attachmentId: string; label: string; ok: true; preview: string }
-  | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable' }
+  | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable'
+      stage?: CaptureStage | 'before' | 'after' | 'busy' | 'preview' }
 
 interface LabelledWindow {
   label: string
@@ -103,7 +104,12 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
   // OS window IDs can be recycled between listing and capture (even on X11).
   // Re-check both sides of the asynchronous thumbnail read, before exposing pixels.
   const validate = async (expected: EnumeratedWindow): Promise<'screen-permission' | 'unavailable' | null> => {
-    const windows = await deps.enumerate()
+    let windows: EnumeratedWindow[] | EnumerationFailure
+    try {
+      windows = await deps.enumerate()
+    } catch {
+      return 'unavailable'
+    }
 
     if (!Array.isArray(windows)) {
       return windows.reason === 'screen-permission' ? windows.reason : 'unavailable'
@@ -183,7 +189,9 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
       const before = await validate(choice.window)
 
       if (before) {
-        return { ok: false, reason: before }
+        return before === 'unavailable'
+          ? { ok: false, reason: before, stage: 'before' }
+          : { ok: false, reason: before }
       }
 
       if (stale()) {
@@ -194,10 +202,10 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
       const request = deps.capture.request(owner, { windowId, width: bounds.width, height: bounds.height })
 
       if (!request) {
-        return { ok: false, reason: 'unavailable' }
+        return { ok: false, reason: 'unavailable', stage: 'busy' }
       }
 
-      const shot = await deps.capture.take(owner, request)
+      const shot = await deps.capture.take(owner, request, true)
 
       if (!shot.ok) {
         return shot
@@ -206,7 +214,9 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
       const after = await validate(choice.window)
 
       if (after) {
-        return { ok: false, reason: after }
+        return after === 'unavailable'
+          ? { ok: false, reason: after, stage: 'after' }
+          : { ok: false, reason: after }
       }
 
       if (stale()) {
@@ -215,7 +225,13 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
 
       // Keep at most one unsent PNG per renderer, in memory only. Persist it
       // only when an authorized submit spends the reviewed handle.
-      const preview = deps.preview(shot.png)
+      let preview: string
+      try {
+        preview = deps.preview(shot.png)
+        if (!/^data:image\/png;base64,[A-Za-z0-9+/]/.test(preview)) return { ok: false, reason: 'unavailable', stage: 'preview' }
+      } catch {
+        return { ok: false, reason: 'unavailable', stage: 'preview' }
+      }
       const id = randomUUID()
       release(owner, attachments.get(owner)?.id)
       const timer = setTimeout(() => release(owner, id), ATTACHMENT_TTL_MS)

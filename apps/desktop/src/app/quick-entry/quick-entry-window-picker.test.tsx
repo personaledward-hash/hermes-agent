@@ -10,6 +10,7 @@ vi.mock('@/i18n', () => ({
     t: {
       settings: {
         quickEntry: {
+          windowListFailed: 'List failed',
           windowCaptureFailed: 'Capture failed',
           windowExpired: 'List expired',
           windowPermission: 'Permission needed',
@@ -37,9 +38,12 @@ it('explains why a non-reparenting X11 session offers no capture', async () => {
 
 it.each([
   ['unavailable', 'Capture failed'],
+  ['empty', 'Capture failed The selected window returned an empty image.'],
+  ['invalid-stage', 'Capture failed'],
   ['screen-permission', 'Permission needed'],
   ['expired', 'List expired'],
-  ['rejected', 'Capture failed']
+  ['rejected', 'Capture failed Hermes did not receive a capture response.'],
+  ['missing-response', 'Capture failed Hermes did not receive a capture response.']
 ])('replaces spent choices once after %s and waits for a new selection', async (reason, notice) => {
   const host = window.document.createElement('div')
   const root = createRoot(host)
@@ -60,9 +64,15 @@ it.each([
     .fn()
     .mockImplementationOnce(async () => {
       if (reason === 'rejected') {
-        throw new Error('IPC rejected')
+        throw new Error('IPC rejected: private detail')
+      }
+      if (reason === 'missing-response') {
+        return undefined
       }
 
+      if (reason === 'empty' || reason === 'invalid-stage') {
+        return { ok: false, reason: 'unavailable', stage: reason === 'empty' ? 'empty' : 'private window' }
+      }
       return { ok: false, reason }
     })
     .mockResolvedValueOnce({ ok: true, attachmentId: 'image', label: fresh.label, preview: 'preview' })
@@ -129,6 +139,27 @@ it('refreshes stale choices and releases a late capture after Escape without att
   } finally {
     await act(async () => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([true, false])('retains the capture diagnostic across a refresh (failure %s)', async failed => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const listWindows = vi.fn().mockResolvedValueOnce({ ok: true, windows: [{ id: 'a', label: 'Alpha' }] })
+    .mockResolvedValueOnce(failed ? { ok: false } : { ok: true, windows: [{ id: 'b', label: 'Beta' }] })
+  const captureWindow = vi.fn(async () => ({ ok: false, reason: 'unavailable', stage: 'empty' }))
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('hermesDesktop', { quickEntry: { captureWindow, listWindows } })
+  try {
+    await act(async () => root.render(<QuickEntryWindowPicker onCancel={vi.fn()} onPicked={vi.fn()} />))
+    await act(async () => host.querySelector('button')!.click())
+    const text = host.querySelector('[role="alert"]')?.textContent
+    expect(text).toContain('empty image')
+    if (failed) expect(text).toContain('List failed')
+    expect(captureWindow).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(async () => root.unmount())
     vi.unstubAllGlobals()
   }
 })

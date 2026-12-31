@@ -64,3 +64,15 @@ describe('Command screenshot capture', () => {
     expect(await pending).toEqual({ ok: false, reason: 'expired' })
   })
 })
+
+it('refuses zero-byte output for a command caller without picker details', async () => {
+  const { capture, sources } = setup()
+  sources.mockResolvedValueOnce([{
+    id: 'window:42:0',
+    thumbnail: { isEmpty: () => false, toPNG: () => new Uint8Array() }
+  }])
+  const id = capture.request(7, window)!
+  expect(await capture.take(7, id)).toEqual({ ok: false, reason: 'unavailable' })
+  expect(await capture.take(7, id)).toEqual({ ok: false, reason: 'expired' })
+  expect(sources).toHaveBeenCalledTimes(1)
+})

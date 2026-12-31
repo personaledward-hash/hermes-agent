@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 
 import type { ScreenshotResult, ScreenshotWindow } from './command-screenshot-types'
 
+export type CaptureStage = 'missing' | 'empty' | 'encoding' | 'capture'
+
 interface ScreenshotSource {
   id: string
   thumbnail: { isEmpty(): boolean; toPNG(): Uint8Array }
@@ -37,7 +39,9 @@ export function createScreenshotCapture({ getSources, hasScreenPermission }: Cap
       generation += 1
       pending = null
     },
-    async take(owner: number, id: unknown): Promise<ScreenshotResult> {
+    async take(owner: number, id: unknown, diagnose = false): Promise<ScreenshotResult & { stage?: CaptureStage }> {
+      const unavailable = (stage: CaptureStage) =>
+        ({ ok: false, reason: 'unavailable', ...(diagnose ? { stage } : {}) }) as const
       if (!pending || pending.id !== id || pending.owner !== owner) {
         return { ok: false, reason: 'expired' }
       }
@@ -77,13 +81,18 @@ export function createScreenshotCapture({ getSources, hasScreenPermission }: Cap
           item => item.id.split(':')[0] === 'window' && item.id.split(':')[1] === String(window.windowId)
         )
 
-        if (!source || source.thumbnail.isEmpty()) {
-          return { ok: false, reason: 'unavailable' }
-        }
+        if (!source) return unavailable('missing')
+        if (source.thumbnail.isEmpty()) return unavailable('empty')
 
-        return { ok: true, png: source.thumbnail.toPNG() }
+        let png: Uint8Array
+        try {
+          png = source.thumbnail.toPNG()
+        } catch {
+          return hasScreenPermission() ? unavailable('encoding') : { ok: false, reason: 'screen-permission' }
+        }
+        return png.byteLength ? { ok: true, png } : unavailable('encoding')
       } catch {
-        return { ok: false, reason: hasScreenPermission() ? 'unavailable' : 'screen-permission' }
+        return hasScreenPermission() ? unavailable('capture') : { ok: false, reason: 'screen-permission' }
       } finally {
         busy = false
       }

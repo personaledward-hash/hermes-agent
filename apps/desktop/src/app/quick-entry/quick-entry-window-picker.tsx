@@ -26,6 +26,18 @@ const LIST_FAILURE_COPY = new Map<string, CopyKey>([
   ['x11-unavailable', 'windowX11Unavailable']
 ])
 
+// Keep the translated alert. Only add fixed diagnostic text, never source or exception data.
+const FAILURE_DETAILS = new Map<string, string>([
+  ['before', 'Hermes could not verify the selected window before capture.'],
+  ['after', 'Hermes could not verify the same window after capture.'],
+  ['busy', 'Another capture is pending.'],
+  ['missing', 'The selected window was absent from the capture list.'],
+  ['empty', 'The selected window returned an empty image.'],
+  ['encoding', 'Image conversion returned no data.'],
+  ['capture', 'The window capture operation failed.'],
+  ['preview', 'Hermes could not prepare a preview.']
+])
+
 const CAPTURE_FAILURE_COPY = {
   expired: 'windowExpired',
   'screen-permission': 'windowPermission',
@@ -57,6 +69,8 @@ export function QuickEntryWindowPicker({
   const searchRef = useRef<HTMLInputElement>(null)
   const [choices, setChoices] = useState<QuickEntryWindowChoice[] | null>(null)
   const [error, setError] = useState<CopyKey | null>(null)
+  const [listError, setListError] = useState<CopyKey | null>(null)
+  const [detail, setDetail] = useState<string>()
   const [query, setQuery] = useState('')
   const cancelled = useRef(false)
   const [revision, refresh] = useState(0)
@@ -72,11 +86,11 @@ export function QuickEntryWindowPicker({
         if (live) {
           setChoices(result.ok ? result.windows : [])
           if (!result.ok) {
-            setError(LIST_FAILURE_COPY.get(result.reason) ?? 'windowListFailed')
+            setListError(LIST_FAILURE_COPY.get(result.reason) ?? 'windowListFailed')
           }
         }
       })
-      .catch(() => live && setError('windowListFailed'))
+      .catch(() => live && setListError('windowListFailed'))
 
     return () => {
       live = false
@@ -89,6 +103,8 @@ export function QuickEntryWindowPicker({
     }
 
     setBusy(true)
+    setError(null)
+    setListError(null)
 
     let result
     try {
@@ -114,6 +130,8 @@ export function QuickEntryWindowPicker({
     }
 
     // Main retires sibling IDs before validation. Keep the notice across a successful reload.
+    const failureDetail = result?.reason === 'unavailable' ? FAILURE_DETAILS.get(result.stage ?? '') : undefined
+    setDetail(result ? failureDetail : 'Hermes did not receive a capture response.')
     setError(CAPTURE_FAILURE_COPY[result?.reason ?? 'unavailable'])
     setChoices(null)
     refresh(value => value + 1)
@@ -179,13 +197,15 @@ export function QuickEntryWindowPicker({
             {choice.label}
           </button>
         ))}
-        {choices && !matches.length && !error ? (
+        {choices && !matches.length && !error && !listError ? (
           <span style={{ color: 'var(--muted-foreground, #8a8a8a)', fontSize: 11 }}>{copy.windowNone}</span>
         ) : null}
       </div>
-      {error ? (
-        <div role="alert" style={{ color: 'var(--destructive, #ef4444)', fontSize: 11 }}>
-          {copy[error]}
+      {error || listError ? (
+        <div key={revision} role="alert" style={{ color: 'var(--destructive, #ef4444)', fontSize: 11 }}>
+          {error ? copy[error] : null}
+          {error === 'windowCaptureFailed' && detail ? <span lang="en"> {detail}</span> : null}
+          {listError ? <span>{error ? ' ' : ''}{copy[listError]}</span> : null}
         </div>
       ) : null}
     </div>

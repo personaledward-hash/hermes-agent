@@ -35,7 +35,12 @@ export function installQuickEntryWindowPicker(
 
       return enumerateWindowsFrontToBack(process.pid, true)
     },
-    preview: png => nativeImage.createFromBuffer(Buffer.from(png)).resize({ height: 96 }).toDataURL(),
+    preview: png => {
+      const image = nativeImage.createFromBuffer(Buffer.from(png))
+      if (image.isEmpty()) return ''
+      const resized = image.resize({ height: 96 })
+      return resized.isEmpty() ? '' : resized.toDataURL()
+    },
     save: png => writeImage(Buffer.from(png)).catch(() => ''),
     selfPid: process.pid
   })

@@ -69,7 +69,7 @@ describe('Quick Entry window picker', () => {
     }
     expect(listed.windows).toHaveLength(1)
     windows[2].x11ParentId = null
-    expect(await picker.capture(7, listed.windows[0].id)).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await picker.capture(7, listed.windows[0].id)).toEqual({ ok: false, reason: 'unavailable', stage: 'before' })
     expect(getSources).not.toHaveBeenCalled()
   })
 
@@ -185,7 +185,65 @@ describe('Quick Entry window picker', () => {
     const listed = await picker.list(7)
     const mail = listed.ok ? listed.windows.find(w => w.app === 'Mail')! : null
 
-    expect(await picker.capture(7, mail?.id)).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await picker.capture(7, mail?.id)).toEqual({ ok: false, reason: 'unavailable', stage: 'missing' })
     expect(save).not.toHaveBeenCalled()
   })
+})
+
+it.each(['busy', 'empty', 'encoding', 'capture', 'after', 'preview'])(
+  'identifies %s without exposing window information or retaining an attachment',
+  async stage => {
+    const capture = createScreenshotCapture({
+      hasScreenPermission: () => true,
+      getSources: async () => {
+        if (stage === 'capture') throw new Error('private window')
+        return [{
+          id: 'window:11:0',
+          thumbnail: { isEmpty: () => stage === 'empty', toPNG: () => stage === 'encoding' ? new Uint8Array() : png }
+        }]
+      }
+    })
+    if (stage === 'busy') capture.request(9, { windowId: 12, width: 1, height: 1 })
+    let calls = 0
+    const save = vi.fn(async () => '')
+    const picker = createQuickEntryWindowPicker({
+      selfPid: SELF, capture, save,
+      enumerate: async () => ++calls === 3 && stage === 'after' ? [] : [screenWindows[1]],
+      preview: () => { throw new Error('private image') }
+    })
+    const list = await picker.list(7)
+    if (!list.ok) throw new Error('list failed')
+    const result = await picker.capture(7, list.windows[0].id)
+    expect(result).toEqual({ ok: false, reason: 'unavailable', stage })
+    expect(await picker.capture(7, list.windows[0].id)).toEqual({ ok: false, reason: 'expired' })
+    expect(save).not.toHaveBeenCalled()
+  }
+)
+
+it.each([
+  ['enumerate-before', 'before'], ['enumerate-after', 'after'], ['encode', 'encoding'],
+  ['empty-preview', 'preview']
+])('rejects %s without leaking an exception or creating a preview', async (failure, stage) => {
+  let calls = 0
+  const fail = (): never => { throw new Error('private detail') }
+  const picker = createQuickEntryWindowPicker({
+    selfPid: SELF, save: vi.fn(async () => ''),
+    enumerate: async () => {
+      calls++
+      if (calls === 2 && failure === 'enumerate-before') fail()
+      if (calls === 3 && failure === 'enumerate-after') fail()
+      return [screenWindows[1]]
+    },
+    capture: createScreenshotCapture({
+      hasScreenPermission: () => true,
+      getSources: async () => [{
+        id: 'window:11:0',
+        thumbnail: { isEmpty: () => false, toPNG: () => failure === 'encode' ? fail() : png }
+      }]
+    }),
+    preview: () => 'data:image/png;base64,'
+  })
+  const list = await picker.list(7)
+  if (!list.ok) throw new Error('list failed')
+  expect(await picker.capture(7, list.windows[0].id)).toEqual({ ok: false, reason: 'unavailable', stage })
 })
