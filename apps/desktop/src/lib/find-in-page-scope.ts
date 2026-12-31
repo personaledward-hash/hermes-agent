@@ -182,12 +182,12 @@ function visiblePreviewInZone(groupId: null | string): HTMLElement | null {
   )
 }
 
-/** The visible preview content root the user is focused in, if any. DOM focus
+/** The visible content root the user is focused in, if any. DOM focus
  *  wins: focus inside a chat surface means the chat, even when the active zone
  *  is stale. With no decisive DOM focus (body, the find bar's own input, or a
  *  control outside the content such as the preview's mode switcher), the
  *  active layout zone decides. */
-function resolveFocusedPreviewScope(hint: FindScopeHint): HTMLElement | null {
+function resolveFocusedContentScope(hint: FindScopeHint): HTMLElement | null {
   const focused = document.activeElement
 
   if (focused && focused !== document.body && !focused.closest('[role="search"]')) {
@@ -197,8 +197,10 @@ function resolveFocusedPreviewScope(hint: FindScopeHint): HTMLElement | null {
       return preview
     }
 
-    if (focused.closest(SCOPE_SELECTOR)) {
-      return null
+    const chat = focused.closest<HTMLElement>(SCOPE_SELECTOR)
+
+    if (chat) {
+      return isElementInHiddenPane(chat) ? null : chat
     }
   }
 
@@ -208,13 +210,13 @@ function resolveFocusedPreviewScope(hint: FindScopeHint): HTMLElement | null {
 /**
  * The element the open FindBar should search. Captured at bar-open time and
  * reused for every query / step until the bar closes. A focused file preview
- * wins (see `resolveFocusedPreviewScope`); otherwise the visible chat
+ * wins (see `resolveFocusedContentScope`); otherwise the visible chat
  * surface — pressing ⌘F in chat A searches chat A even if the route later
  * flips to chat B before the user finishes typing (a typed query still
  * targets A; route-change cleanup in FindBar closes the bar first).
  */
 export function resolveCurrentFindScope(hint: FindScopeHint = {}): HTMLElement | null {
-  return resolveFocusedPreviewScope(hint) ?? queryVisible<HTMLElement>(SCOPE_SELECTOR)
+  return resolveFocusedContentScope(hint) ?? queryVisible<HTMLElement>(SCOPE_SELECTOR)
 }
 
 /** Capture the current view as the find scope. Called when the bar opens;

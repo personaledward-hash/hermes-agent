@@ -1,5 +1,6 @@
 import { atom } from 'nanostores'
 
+import { composerPlainText, RICH_INPUT_SLOT } from '@/app/chat/composer/rich-editor'
 import { $activeTreeGroup } from '@/components/pane-shell/tree/store'
 import {
   captureFindScope,
@@ -10,6 +11,7 @@ import {
   releaseFindScope,
   type ScopedFindResult
 } from '@/lib/find-in-page-scope'
+import { $activeSessionId, $selectedStoredSessionId } from '@/store/session'
 
 export interface FindInPageState {
   active: boolean
@@ -34,6 +36,60 @@ const scopeHint = (): FindScopeHint => ({ activeGroupId: $activeTreeGroup.get() 
  *  back (the preview pane / composer the user was in) instead of to <body>.
  *  Moves together with the search scope whenever that changes pane. */
 let returnFocusTo: HTMLElement | null = null
+let returnCaret: ReturnType<typeof captureComposerCaret> = null
+
+/** Capture before publishing the open state: the bar can take focus immediately.
+ *  Apply with the draft exclusion patch so Find never splits editor nodes. */
+function captureComposerCaret(editor: Element | null) {
+  const selection = window.getSelection()
+
+  if (
+    !(editor instanceof HTMLElement) ||
+    editor.dataset.slot !== RICH_INPUT_SLOT ||
+    !editor.closest('[data-slot="composer-root"]') ||
+    !editor.isContentEditable ||
+    !selection?.isCollapsed ||
+    !editor.contains(selection.anchorNode)
+  ) {
+    return null
+  }
+
+  const surface = editor.closest<HTMLElement>('[data-chat-surface]')
+  const anchor = surface?.dataset.sessionAnchor
+  const primary = anchor === 'workspace'
+  const runtime = $activeSessionId.get()
+  const stored = $selectedStoredSessionId.get()
+
+  if (!surface || (primary ? !runtime && !stored : !anchor?.startsWith('session-tile:') || anchor === 'session-tile:')) {
+    return null
+  }
+
+  // A serialized offset counts block delimiters differently on capture and
+  // restore. Keep the exact collapsed boundary while its DOM is unchanged.
+  const node = selection.anchorNode
+  const offset = selection.anchorOffset
+  if (!node) {
+    return null
+  }
+  const boundary = selection.getRangeAt(0).cloneRange()
+  const draft = composerPlainText(editor)
+
+  return {
+    node,
+    offset,
+    current: () =>
+      editor.isConnected &&
+      editor.contains(node) &&
+      boundary.collapsed &&
+      boundary.startContainer === node &&
+      boundary.startOffset === offset &&
+      editor.isContentEditable &&
+      editor.closest('[data-chat-surface]') === surface &&
+      surface.dataset.sessionAnchor === anchor &&
+      (!primary || ($activeSessionId.get() === runtime && $selectedStoredSessionId.get() === stored)) &&
+      composerPlainText(editor) === draft
+  }
+}
 
 const PREVIEW_SCOPE_SELECTOR = '[data-find-scope="preview"]'
 
@@ -65,6 +121,7 @@ function publishResult(result: ScopedFindResult): void {
 const scopeListener: FindScopeListener = {
   onResult: publishResult,
   onRetarget: root => {
+    returnCaret = null
     returnFocusTo = root.matches(PREVIEW_SCOPE_SELECTOR) ? root : null
   }
 }
@@ -83,6 +140,7 @@ const scopeListener: FindScopeListener = {
 export function openFindBar(): void {
   const prev = $findInPage.get()
   const focused = document.activeElement
+  const caret = captureComposerCaret(focused)
 
   if (prev.active) {
     // Already visible: keep the typed query (a fresh EMPTY write would clear
@@ -93,9 +151,12 @@ export function openFindBar(): void {
     const moved = focused?.closest('[data-slot="find-bar"]') ? null : recaptureFindScope(scopeHint(), prev.query)
     const next = { ...$findInPage.get(), focusRequest: prev.focusRequest + 1 }
 
+    if (moved || caret) {
+      returnCaret = caret
+      returnFocusTo = returnTargetFor(focused, moved?.root ?? null)
+    }
+
     if (moved) {
-      // Scope and Escape target move together.
-      returnFocusTo = returnTargetFor(focused, moved.root)
       next.matchCount = moved.result.count
       next.matchOrdinal = moved.result.activeOrdinal
     }
@@ -105,10 +166,12 @@ export function openFindBar(): void {
     return
   }
 
-  $findInPage.set({ ...EMPTY, active: true })
+  // Resolve from the original active element before a synchronous Find focus transfer.
   const scope = captureFindScope(scopeHint(), scopeListener)
 
+  returnCaret = caret
   returnFocusTo = returnTargetFor(focused, scope)
+  $findInPage.set({ ...EMPTY, active: true })
 }
 
 /** Return focus to where it was before the bar opened — but only when focus is
@@ -116,6 +179,8 @@ export function openFindBar(): void {
  *  click elsewhere already moved focus on purpose; don't yank it back. */
 function restoreFocusAfterClose(): void {
   const target = returnFocusTo
+  const caret = returnCaret
+  returnCaret = null
   returnFocusTo = null
 
   const focused = document.activeElement
@@ -125,7 +190,15 @@ function restoreFocusAfterClose(): void {
     return
   }
 
+  if (caret && !caret.current()) {
+    return
+  }
+
   target.focus({ preventScroll: true })
+
+  if (caret && document.activeElement === target && caret.current()) {
+    window.getSelection()?.collapse(caret.node, caret.offset)
+  }
 }
 
 export function closeFindBar(): void {

@@ -123,7 +123,10 @@ export function findOccurrences(text: string, foldedQuery: string): number[] {
 function isSkipped(el: Element): boolean {
   const tag = el.tagName
 
-  return tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || el.matches('[role="search"]')
+  // The chat surface includes the live draft. Wrapping matches replaces
+  // editor-owned text nodes and invalidates the saved insertion point.
+  return tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' ||
+    el.matches('[role="search"], [data-slot="composer-rich-input"]')
 }
 
 /** Inline elements that still render as their own line: a windowed row, or a
