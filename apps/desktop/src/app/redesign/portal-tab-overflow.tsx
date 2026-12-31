@@ -1,5 +1,5 @@
 import { useStore } from '@nanostores/react'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { toggleTerminalPane } from '@/app/right-sidebar/terminal/reveal-focus'
 import { toggleLayoutEditMode } from '@/components/pane-shell/edit-mode'
@@ -59,6 +59,7 @@ export function PortalTabOverflowChip({
   const [query, setQuery] = useState('')
   const [highlight, setHighlight] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listId = useId()
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -87,6 +88,11 @@ export function PortalTabOverflowChip({
     return null
   }
 
+  // Preserve native button activation and Tab. Escape still dismisses the menu.
+  const closeKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'Escape') event.stopPropagation()
+  }
+
   const pick = (entry: OverflowTabEntry) => {
     entry.onSelect()
     setOpen(false)
@@ -112,6 +118,10 @@ export function PortalTabOverflowChip({
         align="end"
         className="portal-tab-overflow-menu"
         onKeyDown={event => {
+          if (event.defaultPrevented || event.nativeEvent.isComposing) {
+            return
+          }
+
           if (event.key === 'ArrowDown') {
             event.preventDefault()
             setHighlight(prev => (filtered.length ? (prev + 1) % filtered.length : 0))
@@ -131,23 +141,38 @@ export function PortalTabOverflowChip({
           <div className="portal-tab-overflow-search">
             <Codicon name="search" size="0.75rem" />
             <input
+              aria-activedescendant={filtered[highlight] ? `${listId}-${highlight}` : undefined}
+              aria-autocomplete="list"
+              aria-controls={listId}
+              aria-expanded={open}
               aria-label={`Search ${tabs.length} tabs`}
-              onChange={event => setQuery(event.target.value)}
-              onKeyDown={event => event.stopPropagation()}
+              onChange={event => {
+                setQuery(event.target.value)
+                setHighlight(0)
+              }}
+              onKeyDown={event => {
+                // Keep typing out of menu typeahead. Only navigation reaches the picker.
+                if (event.nativeEvent.isComposing || !['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(event.key)) {
+                  event.stopPropagation()
+                }
+              }}
               placeholder={`Search ${tabs.length} tabs`}
               ref={inputRef}
+              role="combobox"
               type="text"
               value={query}
             />
           </div>
         )}
-        <div className="portal-tab-overflow-list" role="listbox">
+        <div aria-label="Tabs" className="portal-tab-overflow-list" id={listId} role="listbox">
           {filtered.map((entry, idx) => (
             <div
+              aria-label={entry.label}
               aria-selected={entry.active}
               className="portal-tab-overflow-row"
               data-active={entry.active || undefined}
               data-highlighted={idx === highlight || undefined}
+              id={`${listId}-${idx}`}
               key={entry.id}
               onClick={() => pick(entry)}
               onMouseEnter={() => setHighlight(idx)}
@@ -171,6 +196,8 @@ export function PortalTabOverflowChip({
                       event.stopPropagation()
                       entry.onClose?.()
                     }}
+                    onFocus={() => setHighlight(idx)}
+                    onKeyDown={closeKey}
                     type="button"
                   >
                     <Codicon name="close" size="0.6875rem" />
@@ -180,7 +207,7 @@ export function PortalTabOverflowChip({
             </div>
           ))}
         </div>
-        {searchable && onCloseAll && (
+        {searchable && onCloseAll && !query.trim() && (
           <>
             <div className="portal-tab-overflow-divider" />
             <button
@@ -189,9 +216,10 @@ export function PortalTabOverflowChip({
                 onCloseAll()
                 setOpen(false)
               }}
+              onKeyDown={closeKey}
               type="button"
             >
-              Close all
+              Close all tabs in this pane except Workspace
             </button>
           </>
         )}
