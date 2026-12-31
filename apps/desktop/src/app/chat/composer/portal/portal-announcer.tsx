@@ -11,7 +11,7 @@ interface Announcement {
  * repeated state name (dictation started twice) is still read. Components call it only on a real
  * state edge, never on every render.
  */
-export function usePortalAnnouncer(): { announce: (text: string) => void; region: ReactNode } {
+export function usePortalAnnouncer(): { announce: (text: string) => void | (() => void); region: ReactNode } {
   const [current, setCurrent] = useState<Announcement | null>(null)
   const seq = useRef(0)
 
@@ -21,7 +21,11 @@ export function usePortalAnnouncer(): { announce: (text: string) => void; region
     }
 
     seq.current += 1
-    setCurrent({ seq: seq.current, text })
+    const message = { seq: seq.current, text }
+    setCurrent(message)
+
+    // A transient announcement may expire after another message has replaced it.
+    return () => setCurrent(latest => (latest === message ? null : latest))
   }, [])
 
   // Pin to top-start so an align-items:end grid never places this 1px sr-only box below composer-fade.

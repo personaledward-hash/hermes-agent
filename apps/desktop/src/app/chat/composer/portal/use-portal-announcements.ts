@@ -9,7 +9,7 @@ import type { VoiceStatus } from '../types'
 
 interface PortalAnnouncementsOptions {
   agentName: string
-  announce: (text: string) => void
+  announce: (text: string) => void | (() => void)
   attachments: ComposerAttachment[]
   busy: boolean
   conversationActive: boolean
@@ -40,6 +40,7 @@ export function usePortalAnnouncements({
 }: PortalAnnouncementsOptions) {
   const { t } = useI18n()
   const c = t.composer
+  const dismissWorking = useRef<(() => void) | undefined>(undefined)
   const previous = useRef({
     attachments: attachments.length,
     busy,
@@ -80,7 +81,11 @@ export function usePortalAnnouncements({
     previous.current.busy = busy
 
     if (busy && !wasBusy) {
-      announce(c.hermesWorking)
+      const dismiss = announce(c.hermesWorking)
+      dismissWorking.current = typeof dismiss === 'function' ? dismiss : undefined
+    } else if (!busy && wasBusy) {
+      dismissWorking.current?.()
+      dismissWorking.current = undefined
     }
   }, [announce, busy, c.hermesWorking])
 

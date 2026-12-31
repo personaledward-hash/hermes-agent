@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react'
-import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { I18nProvider } from '@/i18n'
 import type { ComposerAttachment } from '@/store/composer'
 
+import { usePortalAnnouncer } from './portal-announcer'
 import { usePortalAnnouncements } from './use-portal-announcements'
 
 interface Props {
@@ -22,11 +22,11 @@ interface Props {
 }
 
 function Probe(props: Props) {
-  const [message, setMessage] = useState('')
+  const { announce, region } = usePortalAnnouncer()
 
   usePortalAnnouncements({
     agentName: 'Hermes',
-    announce: setMessage,
+    announce,
     attachments: [],
     busy: false,
     conversationActive: false,
@@ -38,11 +38,7 @@ function Probe(props: Props) {
     ...props
   })
 
-  return (
-    <div aria-live="polite" role="status">
-      {message}
-    </div>
-  )
+  return <>{region}</>
 }
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -62,6 +58,18 @@ const lastAnnouncement = () => screen.getByRole('status').textContent
 afterEach(cleanup)
 
 describe('usePortalAnnouncements', () => {
+  it('retires only the working announcement when a turn ends', () => {
+    const view = mount()
+    view.rerender(<Probe busy />)
+    expect(lastAnnouncement()).toBe('Hermes is working')
+    view.rerender(<Probe />)
+    expect(lastAnnouncement()).toBe('')
+
+    view.rerender(<Probe busy />)
+    view.rerender(<Probe voiceStatus="recording" />)
+    expect(lastAnnouncement()).toBe('Dictation started')
+  })
+
   it('announces dictation start, and the transcript only when it actually landed', () => {
     let draft = ''
     const getDraftLength = () => draft.length
