@@ -78,6 +78,25 @@ afterEach(() => {
 })
 
 describe('PendingApprovalStack', () => {
+  it('names the persistent approval region only while a request is pending', () => {
+    $activeSessionId.set('sess-1')
+    const { container } = render(<PendingApprovalStack />)
+    const host = container.querySelector('[data-approval-stack]')!
+    expect(host.hasAttribute('aria-label')).toBe(false)
+
+    act(() => {
+      setRequest('echo sample')
+    })
+    expect(host.getAttribute('aria-label')).toBe('Approval needed')
+    expect(host.querySelector('[data-slot="tool-approval-card"]')).not.toBeNull()
+
+    act(() => {
+      clearAllPrompts()
+    })
+    expect(container.querySelector('[data-approval-stack]')).toBe(host)
+    expect(host.hasAttribute('aria-label')).toBe(false)
+  })
+
   it('retains an empty host without consuming keyboard input', () => {
     const { container } = render(<PendingApprovalStack />)
 

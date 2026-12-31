@@ -39,6 +39,7 @@ import { triggerHaptic } from '@/lib/haptics'
 import { ChevronDown, Loader2 } from '@/lib/icons'
 import { releaseApprovalKey } from '@/lib/keybinds/approval-keys'
 import { cn } from '@/lib/utils'
+import { $deviceConsents } from '@/store/device-consents'
 import { $gateway } from '@/store/gateway'
 import { reconnectAction } from '@/store/gateway-reconnect'
 import { notifyError } from '@/store/notifications'
@@ -91,12 +92,13 @@ export const PendingApprovalStack: FC = () => {
   const sessionId = useStore(useSessionView().$runtimeId)
   const requests = useStore(useMemo(() => sessionApprovalRequests(sessionId), [sessionId]))
   const total = useStore(useMemo(() => sessionApprovalStackSize(sessionId), [sessionId]))
+  const hasDeviceConsent = useStore($deviceConsents).some(request => request.sessionId === sessionId)
   const reduced = useReducedMotion()
 
   return (
     <motion.section
       animate={{ paddingBlock: requests.length ? 8 : 0 }}
-      aria-label={t.assistant.approval.jumpToApproval}
+      aria-label={requests.length || hasDeviceConsent ? t.assistant.approval.jumpToApproval : undefined}
       className={cn(
         'min-w-0',
         placement === 'floating' ? 'sticky bottom-4 z-10 mt-auto w-full max-w-xl self-center' : 'w-full max-w-xl'
