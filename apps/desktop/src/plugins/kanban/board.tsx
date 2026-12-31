@@ -71,6 +71,7 @@ import {
   boardKey,
   boardsKey,
   bulkTasks,
+  createBlockedTask,
   createTask,
   deleteTask,
   estimateNew,
@@ -619,6 +620,18 @@ function NewTaskDialog({
   const boardDefaultDir = currentBoard?.default_workdir || ''
 
   const isTriage = target === 'triage'
+  const held = target === 'blocked'
+  const heldAttempt = useRef(false)
+  const heldBoard = useRef<null | { scope: string; slug: string }>(null)
+
+  useEffect(() => {
+    if (!held) {
+      heldAttempt.current = false
+      heldBoard.current = null
+    } else if (!heldBoard.current && currentBoard) {
+      heldBoard.current = { scope, slug: currentBoard.slug }
+    }
+  }, [held, scope, currentBoard])
   const [title, setTitle] = useState('')
   const [bodyText, setBodyText] = useState('')
   const [assignee, setAssignee] = useState('')
@@ -659,7 +672,7 @@ function NewTaskDialog({
       setAssignee('')
       setPriority('0')
       setSkills('')
-      setWorkspaceKind(boardDefaultKind)
+      setWorkspaceKind(held ? 'scratch' : boardDefaultKind)
       setWorkspacePath('')
       setParent('')
       setModelOverride(EMPTY_OVERRIDE)
@@ -668,12 +681,12 @@ function NewTaskDialog({
       setBusy(false)
       setEstimate(null)
     }
-  }, [target, boardDefaultKind])
+  }, [target, boardDefaultKind, held])
 
   const submit = async () => {
     const trimmed = title.trim()
 
-    if (!trimmed || !target || busy) {
+    if (!trimmed || !target || busy || heldAttempt.current) {
       return
     }
 
@@ -686,24 +699,31 @@ function NewTaskDialog({
         .map(s => s.trim())
         .filter(Boolean)
 
-      // create() derives status (triage flag → 'triage', else 'ready'); move to
-      // the requested column when they differ, so a per-column add lands right.
-      const { task, warning } = await createTask({
-        assignee: assignee === PARKED ? undefined : assignee || resolvedDefault,
+      const held = target === 'blocked'
+      const initial = heldBoard.current
+      if (held && (!initial || initial.scope !== scope || initial.slug !== currentBoard?.slug)) {
+        throw new Error('Reopen New task on the intended board before continuing.')
+      }
+
+      const body = {
+        assignee: assignee === PARKED ? undefined : assignee || (held ? undefined : resolvedDefault),
         body: bodyText.trim() || undefined,
-        goal_mode: goalMode,
+        goal_mode: held ? false : goalMode,
         parents: parent ? [parent] : undefined,
         priority: Number(priority) || 0,
         skills: skillList.length ? skillList : undefined,
         title: trimmed,
         triage: isTriage,
-        workspace_kind: workspaceKind,
+        workspace_kind: held ? 'scratch' : workspaceKind,
         ...overrideCreateFields(modelOverride),
-        // Empty → backend inherits the board's default project dir.
-        workspace_path: workspaceKind !== 'scratch' && workspacePath.trim() ? workspacePath.trim() : undefined
-      })
+        workspace_path: !held && workspaceKind !== 'scratch' && workspacePath.trim() ? workspacePath.trim() : undefined
+      }
+      heldAttempt.current = held
+      const { task, warning } = held
+        ? await createBlockedTask(body, scope, initial!.slug)
+        : await createTask(body)
 
-      if (task && task.status !== target) {
+      if (!held && task && task.status !== target) {
         await patchTask(task.id, { status: target })
       }
 
@@ -716,7 +736,9 @@ function NewTaskDialog({
       await rereadBoards(scope)
       onClose()
     } catch (err) {
-      setError(errText(err))
+      setError(heldAttempt.current
+        ? 'Could not confirm the blocked task. Check the original board before trying again. ' + errText(err)
+        : errText(err))
       setBusy(false)
     }
   }
@@ -760,7 +782,7 @@ function NewTaskDialog({
               <Input onChange={event => setPriority(event.target.value)} type="number" value={priority} />
             </Field>
             <Field label={k.workspace}>
-              <Select onValueChange={setWorkspaceKind} value={workspaceKind}>
+              <Select disabled={held} onValueChange={setWorkspaceKind} value={workspaceKind}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -776,7 +798,7 @@ function NewTaskDialog({
             </Field>
           </div>
 
-          {workspaceKind !== 'scratch' && (
+          {!held && workspaceKind !== 'scratch' && (
             <Field label={k.workspaceOverride}>
               <Input
                 onChange={event => setWorkspacePath(event.target.value)}
@@ -795,15 +817,15 @@ function NewTaskDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={NO_PARENT}>{k.defaultOption(resolvedDefault)}</SelectItem>
+                <SelectItem value={NO_PARENT}>{held ? k.parkedOption : k.defaultOption(resolvedDefault)}</SelectItem>
                 {(roster?.profiles ?? [])
-                  .filter(profile => profile.name !== resolvedDefault)
+                  .filter(profile => held || profile.name !== resolvedDefault)
                   .map(profile => (
                     <SelectItem key={profile.name} value={profile.name}>
                       {profile.name}
                     </SelectItem>
                   ))}
-                <SelectItem value={PARKED}>{k.parkedOption}</SelectItem>
+                {!held && <SelectItem value={PARKED}>{k.parkedOption}</SelectItem>}
               </SelectContent>
             </Select>
           </Field>
@@ -820,11 +842,11 @@ function NewTaskDialog({
           {parents.length > 0 && <ParentField onChange={setParent} parents={parents} value={parent} />}
 
           <label className="flex cursor-pointer items-center gap-2 text-[0.75rem] text-(--ui-text-secondary)">
-            <Switch aria-label={k.goalMode} checked={goalMode} onCheckedChange={setGoalMode} size="xs" />
+            <Switch aria-label={k.goalMode} checked={goalMode} disabled={held} onCheckedChange={setGoalMode} size="xs" />
             {k.goalMode}
           </label>
 
-          {error && <span className="text-[0.75rem] text-destructive">{error}</span>}
+          {error && <span className="text-[0.75rem] text-destructive" role="alert">{error}</span>}
         </div>
         <DialogFooter>
           <div className="mr-auto flex items-center gap-1 text-[0.75rem] text-(--ui-text-tertiary)">
@@ -869,7 +891,7 @@ function NewTaskDialog({
           <Button onClick={onClose} variant="text">
             {k.cancel}
           </Button>
-          <Button disabled={!title.trim() || busy} onClick={() => void submit()}>
+          <Button disabled={!title.trim() || busy || (held && Boolean(error))} onClick={() => void submit()}>
             {busy ? k.creating : k.createTask}
           </Button>
         </DialogFooter>

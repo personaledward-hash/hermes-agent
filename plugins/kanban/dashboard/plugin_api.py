@@ -508,6 +508,34 @@ class CreateTaskBody(BaseModel):
     project_id: Optional[str] = None  # None inherits the board's scoped project (if any)
 
 
+@router.post("/tasks/blocked")
+def create_blocked_task(payload: CreateTaskBody, request: Request, board: Optional[str] = Query(None)):
+    """Create a tracking hold atomically; release only by explicit action."""
+    with _value_error_400():
+        if not board or not board.strip():
+            raise ValueError("explicit board required for held creation")
+        if payload.triage or payload.idempotency_key is not None:
+            raise ValueError("held creation does not accept triage or an idempotency key")
+        if payload.workspace_kind != "scratch" or payload.workspace_path is not None:
+            raise ValueError("held tracking requires scratch and no workspace path")
+        if payload.project_id not in (None, "") or payload.goal_mode or payload.goal_max_turns is not None:
+            raise ValueError("held tracking does not start a project or goal")
+
+    with _board_conn(board) as (resolved_board, conn), _value_error_400(), kanban_db.write_txn(conn):
+        if resolved_board != board:
+            raise ValueError("board identity changed")
+        task_id = kanban_db.create_task(
+            conn, created_by=_dashboard_author(request), board=resolved_board,
+            initial_status="blocked", **payload.model_dump(),
+        )
+        task = kanban_db.get_task(conn, task_id)
+        if (task is None or task.id != task_id or task.status != "blocked"
+                or task.current_run_id is not None or not kanban_db._has_sticky_block(conn, task_id)
+                or kanban_db.list_runs(conn, task_id)):
+            raise _conflict("could not verify held creation")
+        return {"task": _task_dict(task, current_run_started_at=None)}
+
+
 @router.post("/tasks")
 def create_task(payload: CreateTaskBody, request: Request, board: Optional[str] = Query(None)):
     with _board_conn(board) as (board, conn), _value_error_400():

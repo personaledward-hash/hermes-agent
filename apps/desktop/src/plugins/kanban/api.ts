@@ -592,6 +592,34 @@ function nudged<T>(write: Promise<T>): Promise<T> {
 export const patchTask = (id: string, patch: Record<string, unknown>) =>
   nudged(call(withBoard(`/tasks/${id}`), { method: 'PATCH', body: patch }))
 
+// A missing endpoint must fail closed. Never nudge or retry as a ready task.
+export async function createBlockedTask(
+  body: Record<string, unknown>,
+  scope: string,
+  board: string
+): Promise<{ task: KanbanTask; warning?: string }> {
+  const selected = $boardSlug.get()
+
+  if (!board || scope !== routedScope() || scope !== kanbanConnectionScope() || (selected && selected !== board)) {
+    throw new Error('Confirm the current connection and board.')
+  }
+
+  const receipt = await call<{ task: KanbanTask | null }>(
+    '/tasks/blocked?' + new URLSearchParams({ board }).toString(),
+    { method: 'POST', body }
+  )
+  const task = receipt?.task
+  if (scope !== routedScope() || scope !== kanbanConnectionScope() || ($boardSlug.get() && $boardSlug.get() !== board)) {
+    throw new Error('Connection or board changed; reconcile the original board.')
+  }
+  if (task?.status !== 'blocked' || typeof task.id !== 'string' || !task.id.trim() ||
+      task.current_run_started_at != null) {
+    throw new Error('Missing blocked task confirmation.')
+  }
+
+  return { task }
+}
+
 export const createTask = (body: Record<string, unknown>) =>
   nudged(call<{ task: KanbanTask | null; warning?: string }>(withBoard('/tasks'), { method: 'POST', body }))
 
