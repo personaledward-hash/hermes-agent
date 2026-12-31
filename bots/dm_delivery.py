@@ -693,6 +693,12 @@ def _start_delivery(argv: list[str], content: str, label: str, *, stdin_file: bo
                           detail="Durably queued for the live Bot Chat owner. Do NOT wait or resend; finish your turn.")
             if notification.get("error"):
                 result["notification_error"] = notification["error"]
+                recipient = ("The live Bot Chat owner reports the original request already settled."
+                             if record["status"] == "settled" else
+                             "The live Bot Chat owner has durably admitted the original request.")
+                result["detail"] = (recipient + " The reply notification failed to start; this is "
+                                    "not failure of the recipient's turn. Report the return failure separately. "
+                                    "Do not resend or retry a refused runner.")
             elif notification.get("process_id"):
                 result["process_id"] = notification["process_id"]
                 result["reply_delivery"] = notification.get("reply_delivery", "notification")
@@ -700,6 +706,9 @@ def _start_delivery(argv: list[str], content: str, label: str, *, stdin_file: bo
                     # Same runner, same stdout-borne reply (#101142): a non-push sender must get
                     # the poll instruction here too, not 'finish your turn'.
                     result["detail"] = f"Durably queued for the live Bot Chat owner. Do NOT resend. {notification['detail']}"
+            result["detail"] += (" If the notification or waiter fails, report the return failure "
+                                 "separately from the recipient's outcome. Do not resend or retry "
+                                 "a refused runner while the answer is unresolved.")
             return json.dumps(_with_target_state(result, record, label))
     try:
         command = _delivery_command(argv, dm_file, stdin_file=stdin_file, profile_home=profile_home, author=author)
@@ -778,7 +787,8 @@ def _spawn_delivery(command: str, label: str, *, dm_file: Optional[str] = None, 
                       "cannot receive completion notifications, so the reply will NOT arrive on its own. "
                       f"Before ending your turn, retrieve the outcome with process(action='wait', "
                       f"session_id='{proc_id}') — its output is the reply (relay it, attributed to that "
-                      "agent) or the delivery failure (report it; the message was NOT delivered); "
+                      "agent) or a runner failure (report separately; runner failure does not prove "
+                        "the recipient failed or received nothing; do not resend while unknown); "
                       "if wait returns status=timeout, call wait again until the process exits.")
             if _persist_reply_when_done(proc_id, agent):
                 detail += (" Its outcome is also saved into this session's transcript as a delivery row "
@@ -788,7 +798,8 @@ def _spawn_delivery(command: str, label: str, *, dm_file: Optional[str] = None, 
                       "background delivery process, not a delivery receipt — do NOT wait or poll. "
                       "Finish your turn now; that process's completion notification carries the "
                       "delivery outcome — the reply (relay it then, attributed to that agent) or "
-                      "the delivery failure (report it; the message was NOT delivered).")
+                      "a runner failure (report separately; runner failure does not prove the "
+                        "recipient failed or received nothing; do not resend while unknown).")
         return json.dumps({
             "status": "queued",
             "delivery_id": delivery_id or (_dm_delivery_id(dm_file) if dm_file else ""),
